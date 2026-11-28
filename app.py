@@ -7,6 +7,8 @@ import requests
 import streamlit as st
 from bs4 import BeautifulSoup
 from requests.exceptions import RequestException
+from playwright.sync_api import sync_playwright
+
 
 st.set_page_config(page_title="Web Scraper", page_icon="🕸️", layout="wide")
 st.title("🕸️ Web Scraper")
@@ -77,43 +79,91 @@ def get_urls():
             seen.add(url)
     return normalized
 
-def scrape_one(url, selector, timeout, retries, proxy_url, verify_tls):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; SimpleTextCollector/1.0; contact site owner before large-scale use)"
-    }
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
+def scrape_one(url, selector, timeout, retries,
+               proxy_url, verify_tls):
+
     last_error = ""
+
     for attempt in range(retries + 1):
         try:
-            response = requests.get(
-                url,
-                headers=headers,
-                timeout=timeout,
-                proxies=proxies,
-                verify=verify_tls,
-            )
-            response.raise_for_status()
-            soup = BeautifulSoup(response.content, "html.parser")
-            for node in soup(["script", "style", "noscript", "svg"]):
-                node.decompose()
+            with sync_playwright() as p:
 
-            if selector.strip():
-                nodes = soup.select(selector)
-                if not nodes:
-                    return {"URL": url, "Status": "Selector not found", "Text": "", "Error": f"No elements matched: {selector}"}
-                text = "\n\n".join(node.get_text(" ", strip=True) for node in nodes)
-            else:
-                text = soup.get_text(" ", strip=True)
+                launch_options = {
+                    "headless": True
+                }
 
-            return {"URL": url, "Status": "OK", "Text": text, "Error": ""}
-        except RequestException as exc:
-            last_error = str(exc)
-            if attempt < retries:
-                time.sleep(min(2 ** attempt, 10))
+                if proxy_url:
+                    launch_options["proxy"] = {
+                        "server": proxy_url
+                    }
+
+                browser = p.chromium.launch(
+                    **launch_options
+                )
+
+                try:
+                    page = browser.new_page()
+
+                    page.set_default_timeout(
+                        timeout * 1000
+                    )
+
+                    page.goto(
+                        url,
+                        wait_until="domcontentloaded",
+                        timeout=timeout * 1000
+                    )
+
+                    if selector.strip():
+                        page.locator(selector).first.wait_for(
+                            state="attached"
+                        )
+
+                        text = page.locator(
+                            selector
+                        ).all_text_contents()
+
+                        text = "\n\n".join(
+                            item.strip()
+                            for item in text
+                            if item.strip()
+                        )
+
+                        if not text:
+                            return {
+                                "URL": url,
+                                "Status": "No text found",
+                                "Text": "",
+                                "Error": "The selector matched, but no text was found."
+                            }
+
+                    else:
+                        text = page.locator(
+                            "body"
+                        ).inner_text()
+
+                    return {
+                        "URL": url,
+                        "Status": "OK",
+                        "Text": text,
+                        "Error": ""
+                    }
+
+                finally:
+                    browser.close()
+
         except Exception as exc:
             last_error = str(exc)
-            break
-    return {"URL": url, "Status": "Failed", "Text": "", "Error": last_error}
+
+            if attempt < retries:
+                time.sleep(min(2 ** attempt, 10))
+
+    return {
+        "URL": url,
+        "Status": "Failed",
+        "Text": "",
+        "Error": last_error
+    }
 
 if start:
     urls = get_urls()
