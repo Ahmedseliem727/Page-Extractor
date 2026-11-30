@@ -25,3 +25,5 @@ libxcb-xfixes0
 fonts-liberation
 libpango-1.0-0
 libcairo2
+chromium
+chromium-driver
