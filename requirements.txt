@@ -4,3 +4,4 @@ beautifulsoup4>=4.12
 pandas>=2.1
 openpyxl>=3.1
 playwright>=1.45
+selenium>=4.15.0
